@@ -108,7 +108,7 @@ enum : uint32_t { Up = 0x10, Right = 0x20, Down = 0x40, Left = 0x80, L1 = 0x400,
                   Cir = 0x2000, X = 0x4000, Sq = 0x8000 };
 
 // Each press is followed by a release poll.
-static void Script(std::initializer_list<uint32_t> presses) {
+static void ScriptVec(const std::vector<uint32_t>& presses) {
     g_script.clear();
     g_step = 0;
     g_script.push_back(0); // first poll: nothing held
@@ -116,6 +116,9 @@ static void Script(std::initializer_list<uint32_t> presses) {
         g_script.push_back(b);
         g_script.push_back(0);
     }
+}
+static void Script(std::initializer_list<uint32_t> presses) {
+    ScriptVec(std::vector<uint32_t>(presses));
 }
 
 static bool Exists(const std::string& p) {
@@ -346,6 +349,65 @@ int main() {
     Check(Read("/data/switch-emu/options.txt").find("vibration=0") != std::string::npos, "options.txt: vibration=0");
     Check(Read("/data/switch-emu/options.txt").find("motion=0") != std::string::npos, "options.txt: motion=0");
     Check(Read("/data/switch-emu/controllers.txt") == "3 1 1 0 0\n", "controllers.txt: 3 pads, reversed, Dual Joy-Con");
+
+    printf("16. Multiplayer: host a room (nickname, port, size) and check the switch file\n");
+    // R1, Down x32 (Multiplayer), Right (Host room), Down x2 (Nickname), Right (PS4-2), Down
+    // (Room port), Right (24873), Down (Room size), Right (4), L1, Cross (start).
+    {
+        std::vector<uint32_t> p = {R1};
+        for (int i = 0; i < 32; i++)
+            p.push_back(Down);
+        p.insert(p.end(), {Right, Down, Down, Right, Down, Right, Down, Right, L1, X});
+        ScriptVec(p);
+        ps4_menu_run();
+        const std::string mp = Read("/data/switch-emu/multiplayer.txt");
+        Check(std::find(g_setting_labels.begin(), g_setting_labels.end(), "Multiplayer") != g_setting_labels.end(),
+              "Multiplayer group is listed in Settings");
+        Check(mp.find("mode=1\n") != std::string::npos, "multiplayer.txt: hosting a room");
+        Check(mp.find("nickname=PS4-2\n") != std::string::npos, "multiplayer.txt: nickname PS4-2");
+        Check(mp.find("room=PS4-2-Room\n") != std::string::npos, "multiplayer.txt: room name from the nickname");
+        Check(mp.find("port=24873\n") != std::string::npos, "multiplayer.txt: host port 24873");
+        Check(mp.find("slots=4\n") != std::string::npos, "multiplayer.txt: 4 slots");
+        Check(mp.find("address=127.0.0.1\n") != std::string::npos, "multiplayer.txt: host joins its own room");
+        Check(Read("/data/switch-emu/options.txt").find("net_mode=1") != std::string::npos,
+              "options.txt: net_mode=1 saved for all games");
+    }
+
+    printf("17. Multiplayer: join a room from the room book (address, port and password)\n");
+    {
+        if (FILE* f = ::fopen((g_root + "/data/switch-emu/rooms.txt").c_str(), "w")) {
+            fprintf(f, "# name address port [password]\nLivingRoom 192.168.1.20 24872 secret\n");
+            ::fclose(f);
+        }
+        // R1, Down x32 (Multiplayer), Right (Join room), Down (Room), Right (LivingRoom), L1, Cross.
+        std::vector<uint32_t> p = {R1};
+        for (int i = 0; i < 32; i++)
+            p.push_back(Down);
+        p.insert(p.end(), {Right, Down, Right, L1, X});
+        ScriptVec(p);
+        ps4_menu_run();
+        const std::string mp = Read("/data/switch-emu/multiplayer.txt");
+        Check(std::find(g_setting_labels.begin(), g_setting_labels.end(), "Find rooms") != g_setting_labels.end(),
+              "room book rows are listed in Settings");
+        Check(mp.find("mode=2\n") != std::string::npos, "multiplayer.txt: joining a room");
+        Check(mp.find("address=192.168.1.20\n") != std::string::npos, "multiplayer.txt: room address from rooms.txt");
+        Check(mp.find("port=24872\n") != std::string::npos, "multiplayer.txt: room's own port");
+        Check(mp.find("password=secret\n") != std::string::npos, "multiplayer.txt: room's password");
+        Check(Read("/data/switch-emu/options.txt").find("net_room=1") != std::string::npos,
+              "options.txt: net_room=1 saved");
+    }
+
+    printf("18. Multiplayer: Find rooms scans the LAN and keeps the room book\n");
+    {
+        std::vector<uint32_t> p = {R1};
+        for (int i = 0; i < 37; i++)
+            p.push_back(Down);
+        p.insert(p.end(), {X, L1, X});
+        ScriptVec(p);
+        ps4_menu_run();
+        Check(Read("/data/switch-emu/rooms.txt").find("LivingRoom 192.168.1.20 24872 secret") != std::string::npos,
+              "rooms.txt still has the manually added room after a LAN scan");
+    }
 
     printf("\n%s (%s)\n", g_failures ? "FAILED" : "all passed", g_root.c_str());
     return g_failures ? 1 : 0;

@@ -60,6 +60,8 @@ The launcher stores settings as files in `/data/switch-emu/`, which the emulator
 | `gpu-pro.txt` | PS4 GPU layout level `0..2` for the Mesa winsys (`ac_ps4_drm.c`), written by `eden-cli` from `gpu-driver.txt` |
 | `drivers/*.drv` | Custom GPU driver profiles (`name=`, `layout=`, `debug=`, `trace=`) listed in Settings → GPU Driver |
 | `controllers.txt` | Controller manager for the next run: `<players> <order> <type> <vibration> <motion>` (Settings → Controllers) |
+| `rooms.txt` | Room book for Settings → Multiplayer: `name address port [password]` per line (`Localhost` is always available) |
+| `multiplayer.txt` | Resolved multiplayer choices for the next run: `key=value` lines (written by the launcher at start) |
 
 The launcher writes the switch files (`locale.txt`, `gpu-driver.txt`, `controllers.txt`, ...) at
 start from the selected game's settings, so edits to `options.txt` alone don't affect the next run.
@@ -88,6 +90,32 @@ added later is not mapped to a new player. The PS4 SDL joystick driver
 `sceUserServiceGetLoginUserIdList` + `scePadOpen(user, ...)`, so every pad needs its own logged-in
 user - a second pad with no user is invisible to SDL. All pads share one GUID, so `SDLDriver`
 distinguishes them by `port` (0, 1, ...), which ends up in each player's `ParamPackage`.
+
+### Network rooms
+
+`multiplayer.txt` has one `key=value` per line: `mode` (0 off, 1 host, 2 join), `nickname`, `room`,
+`address`, `port`, `slots` and `password`. `ps4_menu.cpp` writes it from the
+`net_mode`/`net_room`/`net_nick`/`net_port`/`net_slots` indices in `Options`, resolving the chosen
+`rooms.txt` entry into an address, port and password. Hosting uses `address=127.0.0.1` plus the
+**Room port** and **Room size** choices, and derives the room name from the nickname.
+
+`eden/src/yuzu_cmd/yuzu.cpp` reads it in `PS4ReadMultiplayer()` and calls `Network::Init()` after
+`System::Initialize()` - `yuzu-cmd` never did this before, so its existing `--multiplayer` option
+could never obtain a `RoomMember`. Before the game loads, mode 1 calls `Network::Room::Create()`
+(an ENet server on `ENET_HOST_ANY:port`, `max_connections + 1` slots so the "room is full" message
+gets through); both modes then call `RoomMember::Join()` with the state/error callbacks already in
+that file. The LDN HLE service and the guest's BSD socket bridge both read those room handles, so
+the game sees other consoles as local wireless peers. `Network::Shutdown()` runs in `SDL_AppQuit`.
+
+`ENABLE_WEB_SERVICE=OFF` in the PS4 CMake configure, so rooms are not announced to a public server
+and there is no in-game room browser: peers connect by IP:port from `rooms.txt`. For local discovery
+`PS4StartRoomBeacon()` (in `yuzu.cpp`, host mode only) listens on UDP 24873 and answers
+`EDENROOM?` with `EDENROOM <room name> <port>`; `FindLanRooms()` in `ps4_menu.cpp` broadcasts that
+probe from **Find rooms**, waits about a second, and appends the replies to `rooms.txt` (deduplicated,
+capped at `kMaxRooms`). Room names are written without spaces so the reply stays parseable. PC Eden
+has no beacon, so those rooms are added over FTP. The menu rows are
+appended after the existing Debug rows in `ids`, which keeps the hard-coded
+`ids.insert(ids.begin() + 20, {kLayout, kSort})` index and the scripted menu tests unchanged.
 
 Settings like multi-core and fastmem only take effect in a new process. **Run all benchmarks**
 therefore restarts the app between its configurations and adds a line per run to
