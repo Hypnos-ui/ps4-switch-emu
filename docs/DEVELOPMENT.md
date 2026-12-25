@@ -55,6 +55,39 @@ The launcher stores settings as files in `/data/switch-emu/`, which the emulator
 | `gpu-high` | GPU accuracy High |
 | `cross-is-a` | Button layout Cross = A |
 | `profile` | Profiler |
+| `locale.txt` | Emulated console region and language: `<region> <language>` (Settings → System) |
+| `gpu-driver.txt` | Active GPU driver profile for the next run: `<layout> <radv_debug flags or -> <trace>` (written by the launcher at start) |
+| `gpu-pro.txt` | PS4 GPU layout level `0..2` for the Mesa winsys (`ac_ps4_drm.c`), written by `eden-cli` from `gpu-driver.txt` |
+| `drivers/*.drv` | Custom GPU driver profiles (`name=`, `layout=`, `debug=`, `trace=`) listed in Settings → GPU Driver |
+| `controllers.txt` | Controller manager for the next run: `<players> <order> <type> <vibration> <motion>` (Settings → Controllers) |
+
+The launcher writes the switch files (`locale.txt`, `gpu-driver.txt`, `controllers.txt`, ...) at
+start from the selected game's settings, so edits to `options.txt` alone don't affect the next run.
+
+`controllers.txt`: `players` is `0` (Auto: one player per SDL pad, the default) or `1..4` as a
+fixed cap, `order` is `0` (connection order) or `1` (reversed),
+`type` is `0` Pro Controller, `1` Dual Joy-Con, `2` Left Joy-Con, `3` Right Joy-Con, `4` Handheld,
+and `vibration`/`motion` are booleans. `eden-cli` reads them before `System::Initialize` (to set
+`vibration_enabled`/`motion_enabled`), then auto-maps every SDL gamepad to a separate emulated
+controller (`Player1`..`Player8`) with `SetNpadStyleIndex` + `Connect` + `SaveCurrentConfig` +
+`ReloadFromSettings`; `cross-is-a` swaps the A/B button params for every player. With Auto the
+count is simply `GetInputDevices()` filtered to `engine=sdl`; a fixed cap lower than the number of
+pads logs a warning **and** calls `ps4_loading_pad_warning()`, which sets `g_pad_notice` in
+`status_screen.cpp`. `DrawLoading()` then draws a "Controller warning" panel in place of the tip,
+since the loading screen is the only text screen between the launcher and the game's first frame
+and the log is only reachable over FTP. `ps4_launcher_set_loading()` clears the notice each run.
+Extra players are disconnected so a previous run's configuration can't leave ghost controllers.
+
+Note that `WriteOptions()` writes the switch files from the **game's own** `.opts` when one exists
+(`ps4_menu_show()` loads `game_opts_path(game)` over `global`): changing Players for all games does
+not affect a game with its own settings.
+
+The mapping runs once at startup, so pads must be on and connected before the game starts; a pad
+added later is not mapped to a new player. The PS4 SDL joystick driver
+(`.patch/sdl3/0002-ps4-drivers.patch`, `src/joystick/ps4/SDL_sysjoystick.c`) enumerates pads via
+`sceUserServiceGetLoginUserIdList` + `scePadOpen(user, ...)`, so every pad needs its own logged-in
+user - a second pad with no user is invisible to SDL. All pads share one GUID, so `SDLDriver`
+distinguishes them by `port` (0, 1, ...), which ends up in each player's `ParamPackage`.
 
 Settings like multi-core and fastmem only take effect in a new process. **Run all benchmarks**
 therefore restarts the app between its configurations and adds a line per run to
@@ -86,7 +119,13 @@ tools/menu-test/run.sh      # scripted button presses against the menu logic
 ```
 
 Both need `clang++` (C++20). The preview converts images with `sips` on macOS or ImageMagick
-(`magick`) elsewhere.
+(`magick`) elsewhere. Inside the build container use `g++` instead (clang-21 is only on the PS4
+toolchain's path):
+
+```sh
+docker/run.sh bash -c 'g++ -std=c++20 -O0 -g -w -DOUT_DIR="\"/work/out\"" \
+    tools/menu-test/test.cpp -o /tmp/eden-menu-test && /tmp/eden-menu-test'
+```
 
 ## Test programs
 

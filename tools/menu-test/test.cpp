@@ -96,6 +96,9 @@ void ps4_launcher_launch() {}
 void ps4_launcher_set_loading(const char*, const uint32_t*) {}
 void ps4_launcher_set_scope(const char* t, bool) { g_scope = t; }
 void ps4_launcher_toast(const char* t) { printf("    toast: %s\n", t); }
+void ps4_sound_open() {}
+void ps4_sound_play(int) {}
+void ps4_sound_close() {}
 }
 
 #include "../../eden/externals/ps4sup/ps4_menu.cpp"
@@ -151,6 +154,12 @@ static void Touch(const std::string& p) {
     if (FILE* f = ::fopen((g_root + p).c_str(), "w"))
         ::fclose(f);
 }
+static void SaveLayout(int layout) {
+    if (FILE* f = ::fopen((g_root + "/data/switch-emu/launcher.txt").c_str(), "w")) {
+        fprintf(f, "layout %d\n", layout);
+        ::fclose(f);
+    }
+}
 
 int main() {
     char tmpl[] = "/tmp/eden-menu-test-XXXXXX";
@@ -170,7 +179,8 @@ int main() {
 
     printf("2. Sample Platformer: own settings Handheld + 0.75x, then start it\n");
     // Recently played first: Puzzle Party is now first; Right -> Sample Platformer.
-    Script({Right, Sq, Down, X, Down, X, Cir, X});
+    // Settings tab: Region, Language, Graphics, Mode (Down x3), Resolution (Down).
+    Script({Right, Sq, Down, Down, Down, X, Down, X, Cir, X});
     ps4_menu_run();
     Check(ps4_menu_game_path() == std::string("/data/switch-emu/games/Sample Platformer [0100000000010000][v0][Base].nsp"),
           "starts Sample Platformer");
@@ -190,10 +200,11 @@ int main() {
     Check(ps4_menu_game_path() == std::string("/data/switch-emu/games/Puzzle Party.nsp"), "starts Puzzle Party");
     Check(!Exists("/data/switch-emu/handheld") && !Exists("/data/switch-emu/res-075"), "this run: docked, 1x");
 
-    printf("4. All-games settings: GPU accuracy High (R1, Down x3, Cross), start the first game\n");
+    printf("4. All-games settings: GPU accuracy High (R1, Down x5, Cross), start the first game\n");
     Played("Puzzle Party.nsp", 3000);
     Chosen("Puzzle Party.nsp"); // order: Puzzle Party, Sample Platformer, gpu-test
-    Script({R1, Down, Down, Down, X, L1, X});
+    // Region, Language, Graphics, Mode, Resolution, GPU accuracy (Down x5).
+    Script({R1, Down, Down, Down, Down, Down, X, L1, X});
     ps4_menu_run();
     Check(Read("/data/switch-emu/options.txt").find("gpu_high=1") != std::string::npos, "options.txt has gpu_high=1");
     Check(Exists("/data/switch-emu/gpu-high"), "this run: GPU accuracy High");
@@ -260,15 +271,17 @@ int main() {
         const bool ok = ReadNroAssets(nro, assets);
         printf("    %-16s title \"%s\", icon %zu bytes\n", nro, assets.title.c_str(), assets.icon_jpeg.size());
         Check(ok && !assets.title.empty(), "title read (icon optional: our test programs have none)");
+        ::remove(dst.c_str()); // keep the library unchanged for the following tests
     }
 
     printf("10. Console-row layout: switch it on, back up saves from the shortcuts, start the 2nd game\n");
     std::system(("rm -rf '" + g_root + "/data/switch-emu/save-backups'").c_str());
-    // R1, Down x4 (Games layout), Cross (Console row), L1, Down (shortcuts: Settings), Right x2
-    // (Back up saves), Cross, Up (games), Right, Cross (start).
-    Script({R1, Down, Down, Down, Down, X, L1, Down, Right, Right, X, Up, Right, X});
+    // R1, Down x20 (Games layout: 14 GPU/System/Display rows + 6 Controllers rows), Cross (Console
+    // row), L1, Down (shortcuts: Settings), Right x2 (Back up saves), Cross, Up (games), Right, Cross.
+    Script({R1, Down, Down, Down, Down, Down, Down, Down, Down, Down, Down, Down, Down, Down, Down, Down,
+            Down, Down, Down, Down, Down, X, L1, Down, Right, Right, X, Up, Right, X});
     ps4_menu_run();
-    Check(Read("/data/switch-emu/launcher.txt") == "layout 1\n", "launcher.txt: layout 1");
+    Check(Read("/data/switch-emu/launcher.txt").find("layout 1\n") == 0, "launcher.txt: layout 1");
     Check(g_layout == 1 && g_shortcut == -1, "row layout shown, back on the games");
     bool backed_up_again = false;
     if (DIR* d = ::opendir((g_root + "/data/switch-emu/save-backups").c_str())) {
@@ -289,6 +302,50 @@ int main() {
         ps4_menu_run();
         Check(g_game == 1, "stick: right, right, left (fully) -> second game");
     }
+
+    printf("12. GPU driver manager: select Pro 4 SE preset and save it as a custom driver\n");
+    // R1, Down x6 (GPU driver), Right x2 (Compatibility -> Pro 4 SE), Down x4 (Save as new driver),
+    // Cross, L1, Cross (start the first game).
+    Script({R1, Down, Down, Down, Down, Down, Down, Right, Right, Down, Down, Down, Down, X, L1, X});
+    ps4_menu_run();
+    Check(Exists("/data/switch-emu/drivers/custom-1.drv"), "custom-1.drv saved");
+    Check(Read("/data/switch-emu/drivers/custom-1.drv").find("layout=2") != std::string::npos, "custom driver has layout=2");
+    Check(Read("/data/switch-emu/options.txt").find("driver=4") != std::string::npos, "options.txt selects custom driver 4");
+    Check(Read("/data/switch-emu/gpu-driver.txt") == "2 - 0\n", "gpu-driver.txt: Pro layout, no debug flags");
+
+    printf("13. GPU driver manager: RADV debug flags and GPU trace\n");
+    // R1, Down x8 (RADV debug), Right (Hang detect), Down (GPU trace), Cross, L1, Cross.
+    Script({R1, Down, Down, Down, Down, Down, Down, Down, Down, Right, Down, X, L1, X});
+    ps4_menu_run();
+    Check(Read("/data/switch-emu/gpu-driver.txt") == "2 hang 1\n", "gpu-driver.txt: hang flags and trace on");
+    Check(Read("/data/switch-emu/options.txt").find("radv_mode=1") != std::string::npos, "options.txt has radv_mode=1");
+    Check(Read("/data/switch-emu/options.txt").find("gpu_trace=1") != std::string::npos, "options.txt has gpu_trace=1");
+
+    printf("14. GPU driver manager: delete the custom driver and clear GPU logs\n");
+    ::mkdir((g_root + "/data/switch-emu/logs").c_str(), 0777);
+    Touch("/data/switch-emu/logs/radv-ps4.log");
+    // R1, Down x11 (Delete custom driver), Cross, Down (Clear GPU logs), Cross, L1, Cross.
+    Script({R1, Down, Down, Down, Down, Down, Down, Down, Down, Down, Down, Down, X, Down, X, L1, X});
+    ps4_menu_run();
+    Check(!Exists("/data/switch-emu/drivers/custom-1.drv"), "custom-1.drv deleted");
+    Check(!Exists("/data/switch-emu/logs/radv-ps4.log"), "radv-ps4.log cleared");
+    Check(Read("/data/switch-emu/gpu-driver.txt") == "0 - 0\n", "gpu-driver.txt: back to Default");
+
+    printf("15. Controller manager: Auto -> 3 players, reversed pad order, Dual Joy-Con, rumble and motion off\n");
+    // R1, Down x14 (Players), Right x3 (Auto -> 1 -> 2 -> 3), Down (Pad order), Right (Reversed), Down
+    // (Controller type), Right (Dual Joy-Con), Down (Vibration), Cross (Off), Down (Motion),
+    // Cross (Off), L1, Cross (start).
+    Script({R1, Down, Down, Down, Down, Down, Down, Down, Down, Down, Down, Down, Down, Down, Down,
+            Right, Right, Right, Down, Right, Down, Right, Down, X, Down, X, L1, X});
+    ps4_menu_run();
+    Check(std::find(g_setting_labels.begin(), g_setting_labels.end(), "Players") != g_setting_labels.end(),
+          "Controllers group is listed in Settings");
+    Check(Read("/data/switch-emu/options.txt").find("pad_players=3") != std::string::npos, "options.txt: pad_players=3");
+    Check(Read("/data/switch-emu/options.txt").find("pad_order=1") != std::string::npos, "options.txt: pad_order=1");
+    Check(Read("/data/switch-emu/options.txt").find("pad_type=1") != std::string::npos, "options.txt: pad_type=1");
+    Check(Read("/data/switch-emu/options.txt").find("vibration=0") != std::string::npos, "options.txt: vibration=0");
+    Check(Read("/data/switch-emu/options.txt").find("motion=0") != std::string::npos, "options.txt: motion=0");
+    Check(Read("/data/switch-emu/controllers.txt") == "3 1 1 0 0\n", "controllers.txt: 3 pads, reversed, Dual Joy-Con");
 
     printf("\n%s (%s)\n", g_failures ? "FAILED" : "all passed", g_root.c_str());
     return g_failures ? 1 : 0;

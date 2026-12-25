@@ -39,7 +39,7 @@ emulator, with a console launcher built for the TV.
 | CPU | ARM64 games recompiled to x86-64 by dynarmic, multi-core, with fastmem |
 | Graphics | Vulkan on the PS4's GPU (Mesa RADV); geometry and tessellation shaders are skipped, so some effects are missing |
 | Audio | Yes |
-| Controller | DualShock 4, with rumble, light bar, touchpad and motion |
+| Controller | Up to 4 DualShock 4s at once (one per player), with rumble, light bar, touchpad and motion |
 | Saves | Yes, plus a one-button backup |
 | Updates and DLC | Installable from the launcher |
 | Performance | Light 2D games are playable (about 30-60 fps); heavier 3D games are largely untested and expected to be slow |
@@ -122,7 +122,10 @@ The library comes in two layouts (**Settings → Display → Games layout**):
 
 | Section | Settings |
 |---|---|
+| System | Region, Language (the emulated console's) |
 | Display | Graphics, Console mode (Docked / Handheld), Resolution, GPU accuracy, Games layout |
+| GPU Driver | Driver profile, GPU layout, RADV debug flags, GPU trace, Save/Delete custom driver, Clear GPU logs, Driver info |
+| Controllers | Players (Auto or 1-4), Pad order, Controller type, Vibration, Motion controls, Controller info |
 | Controls | Button layout (Switch positions, or Cross = A) |
 | Performance | Spread game threads, Multi-core, Fastmem, CPU accuracy, Async shaders |
 | Debug | Profiler, Performance overlay, Overlay position |
@@ -133,6 +136,61 @@ The library comes in two layouts (**Settings → Display → Games layout**):
 Each setting has help text beside it. Settings can be set for all games, or for one game only
 (press Square on a game). For a slow game, try **Console mode: Handheld** (720p instead of 1080p)
 and **Spread game threads: On**.
+
+#### GPU Driver Manager
+
+Mesa's RADV driver is built into the app; **Settings → GPU Driver** selects a driver profile for
+all games or for one game. Four presets are built in: **Default**, **Compatibility**, **Pro 4 SE**
+(the PS4 Pro's 4 shader engines / 36 CUs and Pro raster setup) and **Debug** (GPU hang detection
+and the driver's flight recorder). You can tweak GPU layout, `RADV_DEBUG` flags and `RADV_PS4_TRACE`
+individually and save the result with **Save as new driver**, or drop your own `.drv` text files in
+`/data/switch-emu/drivers/`:
+
+```ini
+name=My Driver
+layout=0
+debug=hang,syncshaders
+trace=0
+```
+
+`layout` is `0` (Base PS4: 2 SEs, 18 CUs), `1` (Pro 36 CU) or `2` (Pro 4 SE + raster, only on a
+PS4 Pro in enhanced mode). `debug` is a comma-separated list of Mesa `RADV_DEBUG` flags; `trace=1`
+enables the flight recorder. Use **Clear GPU logs** to remove old `radv-ps4.log`, `gpu-fault.txt`
+and `gpu-hang.txt` files from `/data/switch-emu/logs/`.
+
+#### Controller Manager
+
+**Settings → Controllers** manages every pad for multiplayer. **Turn all pads on and connect
+them before starting a game** - the mapping is done once when the game starts, so a pad switched on
+mid-game will not join. On the PS4 each pad needs a logged-in user: press the PS button on the
+second pad and pick a user (or a guest account), otherwise `sceUserServiceGetLoginUserIdList` only
+reports one user and the SDL driver cannot see the second pad. Then set:
+
+| Setting | What it does |
+|---|---|
+| **Players** | How many controllers can play at once. **Auto** (the default) gives every connected pad its own Switch player (Player 1, 2, ...), so just turning on a second pad is enough for two-player games. Set 1-4 to cap it; fewer pads than the cap simply means fewer players appear |
+| **Pad order** | Which physical pad becomes Player 1: `Connection order` (as the PS4 reports them) or `Reversed` (the last pad connected is Player 1) |
+| **Controller type** | What the game sees each player holding: Pro Controller, Dual Joy-Con, Left/Right Joy-Con or Handheld |
+| **Vibration** | Rumble sent back to the pads |
+| **Motion controls** | Gyro and accelerometer input for aiming or tilt controls |
+
+Buttons, sticks, motion and rumble are mapped from each pad separately when the game starts, so
+all players keep their own controls. **Controls → Button layout** applies to all of them. Like the
+other settings, these can be set for all games or for one game only (press Square on a game) - handy
+for a four-player party game next to a single-player one. **A game's own settings override the
+settings for all games**, including Players: if changing Players for all games has no effect, check
+whether this game has its own (`titles/<file>.opts`, or "Use the settings for all games" in Settings).
+The launcher writes the chosen values to `/data/switch-emu/controllers.txt`.
+
+If more pads are detected than Players allows, the **loading screen shows a "Controller warning"**
+panel naming the counts and telling you to set Players to Auto - no need to read the log first.
+
+If a second pad still does not join, check `/data/switch-emu/logs/` in the eden-cli log:
+`FOUND=Device -> ...` lists every device SDL sees, `controller: player N <- ...` shows the mapping,
+and `controller manager: X of Y SDL pad(s) ... (players Auto ...)` gives the totals. `Y=1` means the
+PS4/SDL layer only found one pad (user/login or connection), `Y>=2` but `X=1` means **Players** was
+set to 1 instead of Auto, and `X>=2` with no in-game response means the game itself needs its own
+join/pairing step (and **Controller type** should be Pro Controller, not Handheld).
 
 ### In game
 
