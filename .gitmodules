@@ -1,6 +1,6 @@
 [submodule "eden"]
 	path = eden
-	url = https://github.com/ps4-switch-emu/ps4-switch-emu-core.git
+	url = https://github.com/Hypnos-ui/ps4-switch-emu-core.git
 	branch = main
 [submodule "vendor/DolphinPS4"]
 	path = vendor/DolphinPS4
